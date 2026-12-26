@@ -1,0 +1,29 @@
+pkgname=dropzone-desktop
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='A floating, persistent drag-and-drop shelf'
+arch=('x86_64')
+url='https://github.com/mstr3sl/dropzone'
+license=('LicenseRef-Proprietary')
+depends=('gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'xdg-utils' 'xdotool')
+makedepends=('git' 'nodejs' 'npm' 'rust' 'pkgconf')
+options=('!debug')
+source=('dropzone::git+https://github.com/mstr3sl/dropzone.git#tag=v0.1.0')
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/dropzone"
+  npm ci
+}
+
+build() {
+  cd "$srcdir/dropzone"
+  npm run tauri build -- --no-bundle -- --locked
+}
+
+package() {
+  cd "$srcdir/dropzone"
+  install -Dm755 src-tauri/target/release/dropzone "$pkgdir/usr/bin/dropzone"
+  install -Dm644 packaging/arch/dev.mstr3sl.dropzone.desktop "$pkgdir/usr/share/applications/dev.mstr3sl.dropzone.desktop"
+  install -Dm644 src-tauri/icons/128x128@2x.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/dropzone.png"
+}

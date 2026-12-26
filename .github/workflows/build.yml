@@ -1,0 +1,85 @@
+name: Build desktop packages
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: macOS-Apple-Silicon, bundles: dmg }
+          - { os: macos-15-intel, name: macOS-Intel, bundles: dmg }
+          - { os: windows-2025, name: Windows-x64, bundles: nsis }
+          - { os: ubuntu-24.04, name: Ubuntu-x64, bundles: 'deb,appimage' }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libfuse2t64
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - run: npm run tauri build -- --bundles ${{ matrix.bundles }} -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dropzone-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/release/bundle/**/*.deb
+            src-tauri/target/release/bundle/**/*.AppImage
+  arch:
+    name: Arch Linux x64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and package in Arch
+        run: |
+          docker run --rm -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 \
+            --volume "$PWD:/workspace" --workdir /workspace archlinux:base-devel bash -euc '
+              pacman -Syu --noconfirm --needed nodejs npm rust webkit2gtk-4.1 libayatana-appindicator librsvg xdotool
+              npm ci
+              npm run tauri build -- --no-bundle -- --locked
+              pacman -S --noconfirm --needed fakeroot
+              useradd -m builder
+              mkdir -p /tmp/pkg
+              cp packaging/arch/PKGBUILD /tmp/pkg/
+              sed -i "/^source=/c\source=()" /tmp/pkg/PKGBUILD
+              sed -i "/^sha256sums=/c\sha256sums=()" /tmp/pkg/PKGBUILD
+              chown -R builder:builder /tmp/pkg
+              cd /tmp/pkg
+              runuser -u builder -- bash -c "mkdir -p src; ln -s /workspace src/dropzone; makepkg --noextract --repackage --nodeps"
+              cp ./*.pkg.tar.zst /workspace/
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dropzone-Arch-x64
+          if-no-files-found: error
+          path: '*.pkg.tar.zst'

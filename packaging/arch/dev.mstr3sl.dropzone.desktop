@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Dropzone
+Comment=Floating desktop shelf
+Exec=dropzone
+Icon=dropzone
+Terminal=false
+Categories=Utility;

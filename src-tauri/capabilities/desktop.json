@@ -1,0 +1,6 @@
+{
+  "identifier":"desktop",
+  "description":"Local shelf, settings and drop target windows",
+  "windows":["shelf-*","settings","drop-target"],
+  "permissions":["core:default","core:window:allow-start-dragging"]
+}
