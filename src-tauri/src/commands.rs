@@ -209,6 +209,23 @@ pub async fn hide_window(window: WebviewWindow) -> Ipc {
     window.hide().map_err(message)
 }
 #[tauri::command]
+pub async fn dock_hover(app: AppHandle, window: WebviewWindow, inside: bool) -> Ipc {
+    let ui = app.clone();
+    let label = window.label().to_owned();
+    main_thread(&app, move || crate::dock::hover(&ui, &label, inside)).await
+}
+
+#[tauri::command]
+pub async fn show_active(app: AppHandle) -> Ipc {
+    let ui = app.clone();
+    main_thread(&app, move || {
+        let id = windows::active_shelf(&ui)?;
+        windows::show_shelf(&ui, &id, true)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn resize_shelf(app: AppHandle, window: WebviewWindow, height: u32) -> Ipc {
     shelf_from(&window)?;
     worker(move || {
@@ -244,6 +261,7 @@ pub async fn paste(app: AppHandle, window: WebviewWindow) -> Ipc<usize> {
             .state::<ClipboardState>()
             .with_clipboard(|clipboard| ingest::clipboard_import(&store, &shelf, clipboard))?;
         changed(&app, &shelf)?;
+        crate::dock::deposited(&app, &label, false)?;
         Ok(count)
     })
     .await

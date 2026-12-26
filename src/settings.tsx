@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from 'react'
-import { Box, Check, Command, Keyboard, Layers2, PanelTop, Sparkles } from 'lucide-react'
+import { Box, Check, Keyboard, Layers2, Sparkles } from 'lucide-react'
 import { type Bootstrap, type Settings, call, defaults, describe, formatBytes, shortcutLabel } from './api'
 import { Mark, useAppearance } from './shelf'
 
@@ -101,12 +101,12 @@ export function SettingsWindow() {
           {tab === 'general' && <>
             <Row label="Show shelf shortcut" detail="Use this shortcut from anywhere.">
               <button type="button" aria-label="Record global shortcut" className="shortcut-button" onClick={() => setRecording(true)} onKeyDown={record} onBlur={() => setRecording(false)}>
-                <Command size={14} /> {recording ? 'Press keys…' : shortcutLabel(form.shortcut, platform)}
+                <Keyboard size={14} /> {recording ? 'Press keys…' : shortcutLabel(form.shortcut, platform)}
               </button>
             </Row>
             {shortcutError && <p className="error-text">The saved shortcut could not be registered. Record a different one.</p>}
             <Row label="Launch at startup" detail="Keep Dropzone ready when you sign in."><Toggle label="Launch at startup" value={form.startup} set={value => update('startup', value)} /></Row>
-            <Row label="Edge drop target" detail="Show a small drop target on the desktop."><Toggle label="Edge drop target" value={form.edgeTarget} set={value => update('edgeTarget', value)} /></Row>
+            {!form.dockOnEdge && <Row label="Edge drop target" detail="Show a small drop target on the desktop."><Toggle label="Edge drop target" value={form.edgeTarget} set={value => update('edgeTarget', value)} /></Row>}
             {platform === 'macos' && <Row label="Shake to show shelf" detail="Move a dragged file quickly from side to side."><Toggle label="Shake to show shelf" value={form.shake} set={value => update('shake', value)} /></Row>}
           </>}
           {tab === 'appearance' && <>
@@ -116,8 +116,11 @@ export function SettingsWindow() {
           </>}
           {tab === 'shelves' && <>
             <Row label="Width"><div className="width-control"><input aria-label="Shelf width" type="range" min={300} max={520} step={10} value={form.width} onChange={event => update('width', Number(event.target.value))} /><output>{form.width} px</output></div></Row>
-            <Row label="Starting position" detail="Applies to new shelves."><Segment label="Starting position" value={form.position} choices={[[ 'left', 'Left'], ['center', 'Center'], ['right', 'Right']]} set={value => update('position', value)} /></Row>
-            <Row label="Always on top"><Toggle label="Always on top" value={form.alwaysOnTop} set={value => update('alwaysOnTop', value)} /></Row>
+            <Row label="Dock to screen edge" detail="Hover the tab to reveal the shelf."><Toggle label="Dock to screen edge" value={form.dockOnEdge} set={value => update('dockOnEdge', value)} /></Row>
+            {form.dockOnEdge
+              ? <Row label="Dock side"><Segment label="Dock side" value={form.position === 'left' ? 'left' : 'right'} choices={[[ 'left', 'Left'], ['right', 'Right']]} set={value => update('position', value)} /></Row>
+              : <Row label="Starting position" detail="Applies to new shelves."><Segment label="Starting position" value={form.position} choices={[[ 'left', 'Left'], ['center', 'Center'], ['right', 'Right']]} set={value => update('position', value)} /></Row>}
+            {!form.dockOnEdge && <Row label="Always on top"><Toggle label="Always on top" value={form.alwaysOnTop} set={value => update('alwaysOnTop', value)} /></Row>}
             <Row label="Hide when empty" detail="Hide a shelf when its last item is removed."><Toggle label="Hide when empty" value={form.hideEmpty} set={value => update('hideEmpty', value)} /></Row>
           </>}
           {tab === 'storage' && <>
@@ -132,7 +135,7 @@ export function SettingsWindow() {
         </fieldset>
       </div>
       <footer className="settings-footer">
-        <div className="settings-feedback" aria-live="polite">{error ? <span className="error-text">{error}</span> : status ? <span><Check size={14} /> {status}</span> : <span><PanelTop size={14} /> Preferences apply to all shelves</span>}</div>
+        <div className="settings-feedback" aria-live="polite">{error ? <span className="error-text">{error}</span> : status ? <span><Check size={14} /> {status}</span> : null}</div>
         <div className="settings-buttons"><button className="secondary" disabled={!saved || busy} onClick={() => { setForm(defaults); setStatus(''); setError('') }}>Restore defaults</button>
           <button className="primary" disabled={!saved || (!dirty && !shortcutError) || busy} onClick={() => { void save() }}>Save changes</button></div>
       </footer>

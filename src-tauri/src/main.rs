@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod dock;
 mod gesture;
 mod ingest;
 mod platform;
@@ -28,12 +29,13 @@ fn initialize(app: &AppHandle) -> Result<()> {
     app.manage(store);
     app.manage(ingest::ClipboardState::default());
     app.manage(windows::ActiveShelf::default());
+    app.manage(dock::Dock::default());
     app.manage(PreferencesLock::default());
     windows::menu(app)?;
     windows::drop_target(app, &settings)?;
     #[cfg(target_os = "macos")]
     gesture::macos::configure(app, settings.shake)?;
-    if !std::env::args().any(|arg| arg == "--background") {
+    if !settings.dock_on_edge && !std::env::args().any(|arg| arg == "--background") {
         windows::show_shelf(app, &shelf_ids[0], true)?;
     }
     let main = app.clone();
@@ -89,6 +91,8 @@ fn main() {
             commands::delete_shelf,
             commands::hide_window,
             commands::resize_shelf,
+            commands::dock_hover,
+            commands::show_active,
             commands::remove_items,
             commands::paste,
             commands::drop_text,

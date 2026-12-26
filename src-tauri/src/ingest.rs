@@ -100,8 +100,14 @@ pub fn accept(app: AppHandle, label: String, payload: DropPayload) {
             if label == "drop-target" {
                 let main = app.clone();
                 app.run_on_main_thread(move || {
-                    crate::windows::report(crate::windows::show_shelf(&main, &shelf, false))
+                    crate::windows::report(
+                        crate::windows::show_shelf(&main, &shelf, false).and_then(|()| {
+                            crate::dock::deposited(&main, &format!("shelf-{shelf}"), false)
+                        }),
+                    )
                 })?;
+            } else {
+                crate::dock::deposited(&app, &label, true)?;
             }
             Ok(count)
         })();

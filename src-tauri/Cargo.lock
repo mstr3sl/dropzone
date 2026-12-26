@@ -903,6 +903,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tokio",
  "url",
  "uuid",
  "webview2-com",

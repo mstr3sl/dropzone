@@ -18,11 +18,11 @@ Development builds do not carry Developer ID notarization or a Windows signing c
 
 ## Use Dropzone
 
-1. Press **⌘⇧Space** on macOS or **Ctrl+Shift+Space** on Windows and Linux. You can also open shelves from the Dropzone menu bar icon or tray.
+1. Hover the tab on the right edge of your screen to reveal the shelf. It tucks away after you leave the shelf and tab. You can also press **⌘⇧Space** on macOS or **Ctrl+Shift+Space** on Windows and Linux, or use the menu bar or tray.
 2. Drop local items into the shelf, or copy something and use **Paste**. The **+** button creates an independent shelf.
 3. Drag an item out to another app. Hold Command on Mac or Ctrl on Windows and Linux while clicking to select several rows, or select all with Command/Ctrl+A. File drags offer a copy operation. Returning a file to the same shelf keeps a single entry. Text and URLs are exported as `.txt` and `.url` files for drops into apps that accept files.
 4. Right-click a row for Quick Preview, Copy, Open, Show in File Manager, Share on supported systems, or Remove. Quick Preview renders supported images and shows the full text, URL, or path and metadata.
-5. Move the shelf by its header. Dropzone starts in graphite dark mode, with light and system modes in Settings. Use the settings button to change the global shortcut, color mode, translucency, size, edge target, login launch, and cleanup.
+5. Choose **Settings → Shelves → Dock side** to move the tab to the left or right. Disable **Dock to screen edge** for independent floating windows you can move by their headers. Dropzone starts in graphite dark mode, with light and system modes in Settings.
 
 ### Platform behavior
 
@@ -82,7 +82,7 @@ npm run tauri build -- --locked
 
 Native bundles appear under `src-tauri/target/release/bundle/`. The [workflow](.github/workflows/build.yml) builds macOS, Windows, and Ubuntu on native runners and builds the Arch package in an Arch container. The Arch [PKGBUILD](packaging/arch/PKGBUILD) also supports local `makepkg -si` from its directory after access to the repository and version tag is configured.
 
-When testing desktop integration, drag a file and a folder from the file manager into a shelf, drag both back to a temporary destination, and verify the originals are still present. Also test clipboard images and text, hiding and reopening via the global shortcut, a second shelf across relaunch, a moved source, and window positioning on a second display. The Rust tests cover persistence, shelf isolation, missing sources, validation, storage cleanup, and shake recognition.
+When testing desktop integration, drag a file and a folder from the file manager into a shelf, drag both back to a temporary destination, and verify the originals are still present. Also test clipboard images and text, hiding and reopening via the global shortcut, a second shelf across relaunch, a moved source, and window positioning on a second display. The Rust tests cover persistence, shelf isolation, missing sources, validation, storage cleanup, shake recognition, and the edge dock’s hide and cancel transitions.
 
 ### Architecture
 
@@ -90,4 +90,4 @@ When testing desktop integration, drag a file and a folder from the file manager
 - `src-tauri/src/store.rs` owns the SQLite schema, transactions, settings, and app-managed files.
 - `src-tauri/src/ingest.rs` handles clipboard reads, drag imports, and bounded thumbnail decoding.
 - `src-tauri/src/commands.rs` validates app commands and moves filesystem and clipboard work off the UI thread.
-- `src-tauri/src/windows.rs` coordinates shelf windows, work areas, and tray or menu bar actions. The platform modules handle native drag sources, share APIs, and macOS shake activation.
+- `src-tauri/src/windows.rs` coordinates shelf windows, work areas, and tray or menu bar actions. The platform modules handle native drag sources, share APIs, and macOS shake activation. The edge dock uses window-local pointer and drag events and a cancellable hide timer.

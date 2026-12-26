@@ -10,6 +10,7 @@ export interface Settings {
   position: 'left' | 'center' | 'right'
   shake: boolean
   edgeTarget: boolean
+  dockOnEdge: boolean
   hideEmpty: boolean
   alwaysOnTop: boolean
   animate: boolean
@@ -18,7 +19,7 @@ export interface Settings {
 }
 export const defaults: Settings = {
   shortcut: 'CommandOrControl+Shift+Space', appearance: 'dark', transparency: true,
-  width: 360, position: 'right', edgeTarget: false, shake: false, hideEmpty: false, alwaysOnTop: true,
+  width: 360, position: 'right', edgeTarget: false, dockOnEdge: true, shake: false, hideEmpty: false, alwaysOnTop: true,
   animate: true, cleanupDays: 0, startup: false,
 }
 export interface Shelf { id: string; name: string }

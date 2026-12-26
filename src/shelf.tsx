@@ -67,6 +67,7 @@ export function ShelfWindow({ id }: { id: string }) {
   const [items, setItems] = useState<Item[]>([])
   const [selected, setSelected] = useState<string[]>([])
   const [hover, setHover] = useState(false)
+  const [reveal, setReveal] = useState(0)
   const [collapsed, setCollapsed] = useState(false)
   const [preview, setPreview] = useState<Item | null>(null)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
@@ -75,6 +76,7 @@ export function ShelfWindow({ id }: { id: string }) {
   const timer = useRef<number>(0)
   const gesture = useRef<{ x: number; y: number; ids: string[] } | null>(null)
   const sequence = useRef(0)
+  const dragDepth = useRef(0)
   const settings = bootstrap?.settings ?? defaults
   const title = bootstrap?.shelves.find(shelf => shelf.id === id)?.name ?? 'Shelf'
   const platform = bootstrap?.platform ?? ''
@@ -100,23 +102,45 @@ export function ShelfWindow({ id }: { id: string }) {
   useEvent('refresh-shelf', refresh)
   useEvent('preferences-changed', refresh)
   useEvent<boolean>('native-hover', setHover)
+  useEvent('dock-revealed', () => setReveal(value => value + 1))
   useEvent<string>('app-error', report)
   useEvent<number>('drop-feedback', count => { setCollapsed(false); flash(count === 0 ? 'Already on this shelf' : count === 1 ? 'Item added' : `${count} items added`) })
 
   const height = collapsed ? 54 : preview ? 390 : dialog ? 257 : items.length ? Math.min(536, 108 + items.length * 55) : 281
   useEffect(() => { void call('resize_shelf', { height }).catch(report) }, [height, report])
-  const run = (cmd: string, payload?: Record<string, unknown>) => { void call(cmd, payload).catch(report) }
-  const paste = () => {
+  const run = useCallback((cmd: string, payload?: Record<string, unknown>) => { void call(cmd, payload).catch(report) }, [report])
+  const paste = useCallback(() => {
     void call<number>('paste').then(count => {
       setCollapsed(false)
       flash(count === 0 ? 'Already on this shelf' : count === 1 ? 'Item added' : `${count} items added`)
     }).catch(report)
-  }
-  const action = (item: Item, action: string) => {
+  }, [flash, report])
+  const action = useCallback((item: Item, action: string) => {
     void call('item_action', { id: item.id, action }).then(() => {
       if (action === 'copy') flash('Copied to clipboard')
     }).catch(report)
-  }
+  }, [flash, report])
+  useEffect(() => {
+    function keydown(event: KeyboardEvent) {
+      const input = event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')
+      if (event.key === 'Escape') {
+        if (dialog) setDialog(null)
+        else if (preview) setPreview(null)
+        else run('hide_window')
+      }
+      if (input || dialog || preview) return
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v') { event.preventDefault(); paste() }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') { event.preventDefault(); setSelected(items.map(item => item.id)) }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c' && selected.length === 1) {
+        event.preventDefault()
+        const item = items.find(item => item.id === selected[0])
+        if (item) action(item, 'copy')
+      }
+      if (event.key === 'Delete' && selected.length) run('remove_items', { ids: selected })
+    }
+    document.addEventListener('keydown', keydown)
+    return () => document.removeEventListener('keydown', keydown)
+  }, [action, dialog, items, paste, preview, run, selected])
   const itemMenu = (item: Item) => {
     const hasPath = item.kind !== 'text' && item.kind !== 'url'
     const options: MenuOption[] = [
@@ -152,12 +176,24 @@ export function ShelfWindow({ id }: { id: string }) {
     if (ids.includes(item.id)) gesture.current = { x: event.clientX, y: event.clientY, ids }
   }
 
+  const dockPresence = (inside: boolean) => {
+    if (settings.dockOnEdge) run('dock_hover', { inside })
+  }
+  const dragRegion = settings.dockOnEdge ? undefined : true
   return <MotionConfig reducedMotion={settings.animate ? 'user' : 'always'} transition={springs}>
     <main className={`shelf flex flex-col ${hover ? 'is-hovered' : ''}`}
-      onDragEnter={event => { allowDrop(event); setHover(true) }}
+      onPointerEnter={() => dockPresence(true)}
+      onPointerLeave={() => dockPresence(false)}
+      onDragEnter={event => {
+        allowDrop(event)
+        if (dragDepth.current++ === 0) { setHover(true); dockPresence(true) }
+      }}
       onDragOver={allowDrop}
-      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHover(false) }}
-      onDrop={event => { setHover(false); void receiveDrop(event).catch(report) }}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (dragDepth.current === 0) { setHover(false); dockPresence(false) }
+      }}
+      onDrop={event => { dragDepth.current = 0; setHover(false); void receiveDrop(event).catch(report) }}
       onPointerUp={() => { gesture.current = null }}
       onPointerCancel={() => { gesture.current = null }}
       onPointerMove={event => {
@@ -167,28 +203,13 @@ export function ShelfWindow({ id }: { id: string }) {
         if (Math.hypot(start.x - event.clientX, start.y - event.clientY) < 6) return
         gesture.current = null
         run('begin_drag', { ids: start.ids })
-      }}
-      onKeyDown={event => {
-        const input = (event.target as HTMLElement).matches('input, textarea')
-        if (event.key === 'Escape') {
-          if (dialog) setDialog(null)
-          else if (preview) setPreview(null)
-          else run('hide_window')
-        }
-        if (input || dialog || preview) return
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v') { event.preventDefault(); paste() }
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') { event.preventDefault(); setSelected(items.map(item => item.id)) }
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c' && selected.length === 1) {
-          event.preventDefault()
-          const item = items.find(item => item.id === selected[0])
-          if (item) action(item, 'copy')
-        }
-        if (event.key === 'Delete' && selected.length) run('remove_items', { ids: selected })
       }}>
-      <header className="shelf-header" data-tauri-drag-region>
+      {settings.dockOnEdge && settings.animate && <div
+        key={reveal} className={`dock-reveal ${settings.position === 'left' ? 'from-left' : 'from-right'}`} aria-hidden="true" />}
+      <header className="shelf-header" data-tauri-drag-region={dragRegion}>
         <Mark />
-        <div className="header-title" data-tauri-drag-region><strong data-tauri-drag-region>{title}</strong></div>
-        <GripHorizontal className="window-grip" size={16} data-tauri-drag-region />
+        <div className="header-title" data-tauri-drag-region={dragRegion}><strong data-tauri-drag-region={dragRegion}>{title}</strong></div>
+        {!settings.dockOnEdge && <GripHorizontal className="window-grip" size={16} data-tauri-drag-region />}
         <div className="header-actions">
           <IconButton title={collapsed ? 'Expand shelf' : 'Collapse shelf'} action={() => setCollapsed(value => !value)}>{collapsed ? <ChevronDown /> : <ChevronUp />}</IconButton>
           <IconButton title="Shelf menu" action={shelfMenu}><Ellipsis /></IconButton>
@@ -257,23 +278,47 @@ export function ShelfWindow({ id }: { id: string }) {
 }
 
 export function TargetWindow() {
+  const [settings, setSettings] = useState(defaults)
   const [hover, setHover] = useState(false)
   const [status, setStatus] = useState('')
   const timer = useRef<number>(0)
+  const dragDepth = useRef(0)
   const flash = (text: string) => {
     setStatus(text)
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setStatus(''), 2400)
   }
+  useEffect(() => {
+    void call<Bootstrap>('bootstrap').then(state => setSettings(state.settings)).catch(console.error)
+    return () => window.clearTimeout(timer.current)
+  }, [])
+  useAppearance(settings)
+  useEvent<typeof defaults>('preferences-changed', setSettings)
   useEvent<boolean>('native-hover', setHover)
   useEvent<number>('drop-feedback', count => flash(count ? `${count} added` : 'Already on shelf'))
   useEvent<string>('app-error', flash)
-  return <button className={`edge-target ${hover ? 'edge-hover' : ''}`} title={status || 'Drop items or click to open your shelf'} aria-label={status || 'Open shelf'}
-    onClick={() => {
-      void call<Bootstrap>('bootstrap').then(state => state.shelves[0] ? call('show_shelf', { id: state.shelves[0].id }) : call('new_shelf')).catch(error => flash(describe(error)))
+  const presence = (inside: boolean) => {
+    void call('dock_hover', { inside }).catch(error => flash(describe(error)))
+  }
+  const side = settings.position === 'left' ? 'left' : 'right'
+  const label = settings.dockOnEdge ? 'Reveal shelf' : 'Open shelf'
+  return <button className={`edge-target ${settings.dockOnEdge ? `dock-tab dock-tab-${side}` : ''} ${hover ? 'edge-hover' : ''}`}
+    title={status || (settings.dockOnEdge ? 'Hover or drop items to reveal your shelf' : 'Drop items or click to open your shelf')}
+    aria-label={status || label}
+    onClick={() => { void call('show_active').catch(error => flash(describe(error))) }}
+    onPointerEnter={() => presence(true)}
+    onPointerLeave={() => presence(false)}
+    onDragEnter={event => { allowDrop(event); if (dragDepth.current++ === 0) { setHover(true); presence(true) } }}
+    onDragOver={allowDrop}
+    onDragLeave={() => {
+      dragDepth.current = Math.max(0, dragDepth.current - 1)
+      if (dragDepth.current === 0) { setHover(false); presence(false) }
     }}
-    onDragEnter={event => { allowDrop(event); setHover(true) }} onDragOver={allowDrop} onDragLeave={() => setHover(false)}
-    onDrop={event => { setHover(false); void receiveDrop(event).catch(error => flash(describe(error))) }}>
-    {status.endsWith('added') ? <Check size={21} /> : <ArrowUpRight size={24} strokeWidth={1.8} />}
+    onDrop={event => {
+      dragDepth.current = 0
+      setHover(false)
+      void receiveDrop(event).catch(error => flash(describe(error)))
+    }}>
+    {status.endsWith('added') ? <Check size={17} /> : settings.dockOnEdge ? <ArrowDownToLine size={17} strokeWidth={1.9} /> : <ArrowUpRight size={24} strokeWidth={1.8} />}
   </button>
 }

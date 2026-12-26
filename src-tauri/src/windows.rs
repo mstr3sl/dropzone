@@ -47,7 +47,7 @@ pub fn destination(app: &AppHandle, label: &str) -> Result<String> {
     }
     Ok(app.state::<Store>().create_shelf()?.id)
 }
-fn active_shelf(app: &AppHandle) -> Result<String> {
+pub fn active_shelf(app: &AppHandle) -> Result<String> {
     destination(app, "drop-target")
 }
 
@@ -92,16 +92,67 @@ fn place(
             "center" if !target => (available - width) / 2,
             _ => available - width - margin,
         };
+        let open_shelves = window
+            .app_handle()
+            .webview_windows()
+            .into_iter()
+            .filter(|(label, window)| {
+                label.starts_with("shelf-") && window.is_visible().unwrap_or(false)
+            })
+            .count();
         let y = if target {
             (work.size.height as i32 - width) / 2
         } else {
-            margin * 2
+            let step = (67.0 * scale).round() as i32;
+            let room = (work.size.height as i32 - (315.0 * scale) as i32).max(0);
+            let slots = (room / step).max(1) as usize;
+            margin * 2 + (open_shelves % slots) as i32 * step
         };
         window.set_position(PhysicalPosition::new(
             work.position.x + x.max(0),
             work.position.y + y.max(0),
         ))?;
     }
+    Ok(())
+}
+
+const DOCK_TAB_WIDTH: f64 = 29.0;
+const DOCK_TAB_HEIGHT: f64 = 86.0;
+
+fn place_docked(window: &WebviewWindow, settings: &Settings, tab: bool) -> Result<()> {
+    let app = window.app_handle();
+    let screen = if tab {
+        monitor(app)
+    } else {
+        app.get_webview_window("drop-target")
+            .and_then(|edge| edge.current_monitor().ok().flatten())
+            .or_else(|| monitor(app))
+    };
+    let Some(screen) = screen else {
+        return Ok(());
+    };
+    let work = screen.work_area();
+    let scale = screen.scale_factor();
+    let pixels = |logical: f64| (logical * scale).round() as i32;
+    let left = settings.position == "left";
+    let inset = if tab { 0 } else { pixels(DOCK_TAB_WIDTH + 5.0) };
+    let width = pixels(if tab {
+        DOCK_TAB_WIDTH
+    } else {
+        f64::from(settings.width)
+    });
+    let x = if left {
+        inset
+    } else {
+        (work.size.width as i32 - inset - width).max(0)
+    };
+    let y = work.size.height as i32 / 2 - pixels(if tab { DOCK_TAB_HEIGHT / 2.0 } else { 67.0 });
+    let max_y =
+        (work.size.height as i32 - pixels(if tab { DOCK_TAB_HEIGHT } else { 530.0 })).max(0);
+    window.set_position(PhysicalPosition::new(
+        work.position.x + x,
+        work.position.y + y.clamp(0, max_y),
+    ))?;
     Ok(())
 }
 
@@ -113,9 +164,11 @@ fn connect(window: &WebviewWindow, shelf: Option<Shelf>) -> Result<()> {
     window.on_window_event(move |event| match event {
         WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
             let _ = handle.emit_to(&label, "native-hover", true);
+            report(crate::dock::hover(&handle, &label, true));
         }
         WindowEvent::DragDrop(DragDropEvent::Leave) => {
             let _ = handle.emit_to(&label, "native-hover", false);
+            report(crate::dock::hover(&handle, &label, false));
         }
         WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
             let _ = handle.emit_to(&label, "native-hover", false);
@@ -155,7 +208,13 @@ fn connect(window: &WebviewWindow, shelf: Option<Shelf>) -> Result<()> {
         }
         WindowEvent::Moved(pos) => {
             if let Some(shelf) = &shelf {
-                let result = handle.state::<Store>().position(&shelf.id, pos.x, pos.y);
+                let store = handle.state::<Store>();
+                let result = store.settings().and_then(|settings| {
+                    if !settings.dock_on_edge {
+                        store.position(&shelf.id, pos.x, pos.y)?;
+                    }
+                    Ok(())
+                });
                 report(result);
             }
         }
@@ -174,6 +233,7 @@ fn connect(window: &WebviewWindow, shelf: Option<Shelf>) -> Result<()> {
 
 pub fn show_shelf(app: &AppHandle, id: &str, focus: bool) -> Result<()> {
     let label = format!("shelf-{id}");
+    let settings = app.state::<Store>().settings()?;
     let window = if let Some(window) = app.get_webview_window(&label) {
         window
     } else {
@@ -183,7 +243,6 @@ pub fn show_shelf(app: &AppHandle, id: &str, focus: bool) -> Result<()> {
             .into_iter()
             .find(|shelf| shelf.id == id)
             .context("That shelf was removed.")?;
-        let settings = app.state::<Store>().settings()?;
         let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
             .title(&shelf.name)
             .visible(false)
@@ -194,11 +253,13 @@ pub fn show_shelf(app: &AppHandle, id: &str, focus: bool) -> Result<()> {
             .shadow(true)
             .skip_taskbar(true)
             .inner_size(f64::from(settings.width), 294.0)
-            .always_on_top(settings.always_on_top);
+            .always_on_top(settings.always_on_top || settings.dock_on_edge);
         #[cfg(target_os = "windows")]
         let builder = builder.disable_drag_drop_handler();
         let window = builder.build()?;
-        place(&window, &settings, shelf.position, false)?;
+        if !settings.dock_on_edge {
+            place(&window, &settings, shelf.position, false)?;
+        }
         if let Err(error) = platform::glass(&window, settings.transparency) {
             eprintln!("Dropzone glass: {error}");
         }
@@ -206,7 +267,14 @@ pub fn show_shelf(app: &AppHandle, id: &str, focus: bool) -> Result<()> {
         window
     };
     set_active(app, id);
+    let was_visible = window.is_visible()?;
+    if settings.dock_on_edge && !was_visible {
+        place_docked(&window, &settings, false)?;
+    }
     window.show()?;
+    if settings.dock_on_edge {
+        crate::dock::opened(app, &label, was_visible)?;
+    }
     if focus {
         window.set_focus()?;
     }
@@ -244,36 +312,50 @@ pub fn settings(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 pub fn drop_target(app: &AppHandle, settings: &Settings) -> Result<()> {
-    if let Some(window) = app.get_webview_window("drop-target") {
-        if !settings.edge_target {
+    let existing = app.get_webview_window("drop-target");
+    if !settings.edge_target && !settings.dock_on_edge {
+        if let Some(window) = existing {
             window.hide()?;
-            return Ok(());
         }
-        place(&window, settings, None, true)?;
-        return Ok(window.show()?);
+        return Ok(());
     }
-    if settings.edge_target {
+    let (width, height) = if settings.dock_on_edge {
+        (DOCK_TAB_WIDTH, DOCK_TAB_HEIGHT)
+    } else {
+        (58.0, 58.0)
+    };
+    let window = if let Some(window) = existing {
+        window.set_size(LogicalSize::new(width, height))?;
+        window
+    } else {
         let builder = WebviewWindowBuilder::new(app, "drop-target", WebviewUrl::default())
-            .title("Dropzone Drop Target")
+            .title("Dropzone Edge Tab")
             .visible(false)
             .focused(false)
             .decorations(false)
             .transparent(true)
             .shadow(false)
             .resizable(false)
-            .inner_size(58.0, 58.0)
+            .inner_size(width, height)
             .always_on_top(true)
             .skip_taskbar(true);
         #[cfg(target_os = "windows")]
         let builder = builder.disable_drag_drop_handler();
         let window = builder.build()?;
-        place(&window, settings, None, true)?;
         connect(&window, None)?;
-        window.show()?;
+        window
+    };
+    if settings.dock_on_edge {
+        place_docked(&window, settings, true)?;
+    } else {
+        place(&window, settings, None, true)?;
     }
+    window.show()?;
     Ok(())
 }
 pub fn apply(app: &AppHandle, settings: &Settings) -> Result<()> {
+    crate::dock::reset(app)?;
+    drop_target(app, settings)?;
     for (label, window) in app.webview_windows() {
         if label.starts_with("shelf-") {
             let height = window
@@ -281,9 +363,11 @@ pub fn apply(app: &AppHandle, settings: &Settings) -> Result<()> {
                 .to_logical::<f64>(window.scale_factor()?)
                 .height;
             window.set_size(LogicalSize::new(f64::from(settings.width), height))?;
-            window.set_always_on_top(settings.always_on_top)?;
+            window.set_always_on_top(settings.always_on_top || settings.dock_on_edge)?;
             let _ = platform::glass(&window, settings.transparency);
-            if settings.hide_empty {
+            if settings.dock_on_edge {
+                window.hide()?;
+            } else if settings.hide_empty {
                 let id = label.trim_start_matches("shelf-");
                 if app.state::<Store>().items(id)?.is_empty() {
                     window.hide()?;
@@ -291,7 +375,6 @@ pub fn apply(app: &AppHandle, settings: &Settings) -> Result<()> {
             }
         }
     }
-    drop_target(app, settings)?;
     #[cfg(target_os = "macos")]
     crate::gesture::macos::configure(app, settings.shake)?;
     app.emit("preferences-changed", settings)?;

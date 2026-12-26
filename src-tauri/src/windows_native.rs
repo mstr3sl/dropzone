@@ -1,7 +1,7 @@
 //! WebView2's additional File objects carry the actual Explorer paths.
 use crate::ingest::{self, DropPayload};
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
-use tauri::{Emitter, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 use webview2_com::{
     CoTaskMemPWSTR,
     Microsoft::Web::WebView2::Win32::{
@@ -94,8 +94,8 @@ where
     let deferral = request.GetDeferral()?;
     let finish = deferral.clone();
     let request = request.clone();
-    let registration =
-        operation.SetCompleted(&AsyncOperationCompletedHandler::new(move |operation, _| {
+    let registration = operation.SetCompleted(&AsyncOperationCompletedHandler::<T>::new(
+        move |operation, _| {
             let result = (|| {
                 let item = operation
                     .as_ref()
@@ -115,7 +115,8 @@ where
                 ));
             }
             finish.Complete()
-        }));
+        },
+    ));
     if registration.is_err() {
         let _ = deferral.Complete();
     }

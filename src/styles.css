@@ -158,3 +158,15 @@ button:disabled { opacity: .45; cursor: default; }
 .settings-buttons { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .settings-feedback { min-height: 18px; }
 .settings-feedback span { display: flex; gap: 5px; align-items: center; }
+.dock-tab { width: 100%; height: 100%; margin: 0; background: var(--glass); color: var(--ink); border-color: var(--line); }
+.dock-tab-left { border-radius: 0 12px 12px 0; border-left: 0; }
+.dock-tab-right { border-radius: 12px 0 0 12px; border-right: 0; }
+.dock-tab:hover, .dock-tab.edge-hover { background: var(--mark-bg); color: var(--mark-ink); }
+.dock-reveal { position: absolute; inset: 0; z-index: 5; pointer-events: none; background: var(--paper); animation: dock-in .24s cubic-bezier(.2,.7,.25,1) both; }
+.dock-reveal.from-left { --dock-motion: -10px; }
+.dock-reveal.from-right { --dock-motion: 10px; }
+@keyframes dock-in {
+  from { opacity: .58; transform: translateX(var(--dock-motion)); }
+  to { opacity: 0; transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) { .dock-reveal { animation: none; opacity: 0; } }
