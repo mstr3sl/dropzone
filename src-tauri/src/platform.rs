@@ -129,3 +129,102 @@ pub fn mac_drop() -> Option<crate::ingest::DropPayload> {
             .map(|text| crate::ingest::DropPayload::Text(text.to_string()))
     }
 }
+
+#[cfg(target_os = "macos")]
+pub fn pointer_over(window: &WebviewWindow) -> Option<bool> {
+    use objc2_app_kit::NSView;
+    objc2::MainThreadMarker::new()?;
+    // The WebviewWindow retains this view while we read its local pointer position.
+    let view = unsafe { &*window.ns_view().ok()?.cast::<NSView>() };
+    let native = view.window()?;
+    let point = view.convertPoint_fromView(native.mouseLocationOutsideOfEventStream(), None);
+    let bounds = view.bounds();
+    Some(
+        point.x >= bounds.origin.x
+            && point.y >= bounds.origin.y
+            && point.x < bounds.origin.x + bounds.size.width
+            && point.y < bounds.origin.y + bounds.size.height,
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn pointer_over(window: &WebviewWindow) -> Option<bool> {
+    let point = window.cursor_position().ok()?;
+    #[cfg(target_os = "linux")]
+    if point.x == 0.0 && point.y == 0.0 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return None;
+    }
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    let x = point.x - f64::from(position.x);
+    let y = point.y - f64::from(position.y);
+    Some(x >= 0.0 && y >= 0.0 && x < f64::from(size.width) && y < f64::from(size.height))
+}
+
+#[cfg(target_os = "macos")]
+pub mod edge_tracking {
+    use anyhow::{Context, Result};
+    use objc2::{
+        define_class, msg_send, rc::Retained, AnyThread, DefinedClass, MainThreadMarker,
+        MainThreadOnly,
+    };
+    use objc2_app_kit::{NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView};
+    use objc2_foundation::NSObject;
+    use std::cell::RefCell;
+    use tauri::{AppHandle, Manager, WebviewWindow};
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "DropzoneEdgeTrackingOwner"]
+        #[ivars = AppHandle]
+        struct Owner;
+
+        impl Owner {
+            #[unsafe(method(mouseEntered:))]
+            fn entered(&self, _event: &NSEvent) { self.presence(true); }
+
+            #[unsafe(method(mouseExited:))]
+            fn exited(&self, _event: &NSEvent) { self.presence(false); }
+        }
+    );
+
+    impl Owner {
+        fn presence(&self, inside: bool) {
+            let app = self.ivars().clone();
+            let _ = self.ivars().run_on_main_thread(move || {
+                crate::windows::report(crate::dock::hover(&app, "drop-target", inside));
+            });
+        }
+    }
+
+    thread_local! {
+        // NSTrackingArea does not retain its owner. The single edge window lives
+        // for the lifetime of the app, even when hidden.
+        static TRACKER: RefCell<Option<Retained<Owner>>> = const { RefCell::new(None) };
+    }
+
+    pub fn install(window: &WebviewWindow) -> Result<()> {
+        let mtm = MainThreadMarker::new().context("Edge tracking must run on the UI thread.")?;
+        // Tauri owns the live NSView; AppKit retains the installed tracking area.
+        let view = unsafe { &*window.ns_view()?.cast::<NSView>() };
+        let owner = Owner::alloc(mtm).set_ivars(window.app_handle().clone());
+        let owner: Retained<Owner> = unsafe { msg_send![super(owner), init] };
+        let options = NSTrackingAreaOptions::MouseEnteredAndExited
+            | NSTrackingAreaOptions::ActiveAlways
+            | NSTrackingAreaOptions::InVisibleRect
+            | NSTrackingAreaOptions::EnabledDuringMouseDrag;
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                view.bounds(),
+                options,
+                Some(&owner),
+                None,
+            )
+        };
+        view.addTrackingArea(&area);
+        TRACKER.with(|slot| *slot.borrow_mut() = Some(owner));
+        Ok(())
+    }
+}

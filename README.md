@@ -90,4 +90,4 @@ When testing desktop integration, drag a file and a folder from the file manager
 - `src-tauri/src/store.rs` owns the SQLite schema, transactions, settings, and app-managed files.
 - `src-tauri/src/ingest.rs` handles clipboard reads, drag imports, and bounded thumbnail decoding.
 - `src-tauri/src/commands.rs` validates app commands and moves filesystem and clipboard work off the UI thread.
-- `src-tauri/src/windows.rs` coordinates shelf windows, work areas, and tray or menu bar actions. The platform modules handle native drag sources, share APIs, and macOS shake activation. The edge dock uses window-local pointer and drag events and a cancellable hide timer.
+- `src-tauri/src/windows.rs` coordinates shelf windows, work areas, and tray or menu bar actions. The platform modules handle native drag sources, share APIs, and macOS shake activation. The edge dock uses native pointer and drag events and checks cursor position only while a shelf is visible.

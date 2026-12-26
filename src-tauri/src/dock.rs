@@ -1,49 +1,45 @@
-use crate::{store::Store, windows};
-use anyhow::{Context, Result};
+use crate::{platform, store::Store, windows};
+use anyhow::Result;
 use std::{
     sync::{Mutex, MutexGuard},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
+
+const HIDE_DELAY: Duration = Duration::from_millis(600);
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(110);
 
 #[derive(Default)]
 struct Presence {
     shelf: Option<String>,
     edge_inside: bool,
     shelf_inside: bool,
-    revision: u64,
+    watching: u64,
+    armed: bool,
+    outside_since: Option<Instant>,
 }
 
 impl Presence {
     fn activate(&mut self, label: &str) -> Option<String> {
-        self.revision = self.revision.wrapping_add(1);
-        if self.shelf.as_deref() == Some(label) {
-            return None;
-        }
+        self.watching = self.watching.wrapping_add(1);
+        self.armed = self.edge_inside;
         self.shelf_inside = false;
-        self.shelf.replace(label.into())
+        self.outside_since = None;
+        self.shelf
+            .replace(label.into())
+            .filter(|previous| previous != label)
     }
 
-    fn update(&mut self, label: &str, inside: bool) -> Option<u64> {
-        if label == "drop-target" {
-            if self.edge_inside == inside {
-                return None;
-            }
-            self.edge_inside = inside;
-        } else if self.shelf.as_deref() == Some(label) {
-            if self.shelf_inside == inside {
-                return None;
-            }
-            self.shelf_inside = inside;
+    fn sample(&mut self, over_window: bool, now: Instant) -> bool {
+        if over_window {
+            self.armed = true;
+            self.outside_since = None;
+            false
+        } else if self.armed {
+            now.duration_since(*self.outside_since.get_or_insert(now)) >= HIDE_DELAY
         } else {
-            return None;
+            false
         }
-        self.revision = self.revision.wrapping_add(1);
-        self.idle_ticket()
-    }
-
-    fn idle_ticket(&self) -> Option<u64> {
-        (self.shelf.is_some() && !self.edge_inside && !self.shelf_inside).then_some(self.revision)
     }
 }
 
@@ -58,13 +54,19 @@ fn presence(dock: &Dock) -> Result<MutexGuard<'_, Presence>> {
 
 pub fn opened(app: &AppHandle, label: &str, was_visible: bool) -> Result<()> {
     let dock = app.state::<Dock>();
-    let previous = presence(&dock)?.activate(label);
+    let (previous, token) = {
+        let mut state = presence(&dock)?;
+        if was_visible && state.shelf.as_deref() == Some(label) {
+            return Ok(());
+        }
+        let previous = state.activate(label);
+        (previous, state.watching)
+    };
     if let Some(window) = previous.and_then(|label| app.get_webview_window(&label)) {
         window.hide()?;
     }
-    if !was_visible {
-        app.emit_to(label, "dock-revealed", ())?;
-    }
+    app.emit_to(label, "dock-revealed", ())?;
+    watch(app, token);
     Ok(())
 }
 
@@ -72,7 +74,7 @@ pub fn reset(app: &AppHandle) -> Result<()> {
     let dock = app.state::<Dock>();
     let mut state = presence(&dock)?;
     *state = Presence {
-        revision: state.revision.wrapping_add(1),
+        watching: state.watching.wrapping_add(1),
         ..Presence::default()
     };
     Ok(())
@@ -83,64 +85,88 @@ pub fn hover(app: &AppHandle, label: &str, inside: bool) -> Result<()> {
         return Ok(());
     }
     let dock = app.state::<Dock>();
-    if label == "drop-target" && inside {
-        let was_inside = presence(&dock)?.edge_inside;
-        if !was_inside {
-            let id = windows::destination(app, label)?;
-            windows::show_shelf(app, &id, false)?;
+    let show = {
+        let mut state = presence(&dock)?;
+        if label == "drop-target" {
+            let show = inside && !state.edge_inside;
+            state.edge_inside = inside;
+            show
+        } else {
+            if state.shelf.as_deref() == Some(label) {
+                state.shelf_inside = inside;
+            }
+            false
         }
-    }
-    let ticket = presence(&dock)?.update(label, inside);
-    if let Some(ticket) = ticket {
-        schedule(app, ticket);
+    };
+    if show {
+        let id = windows::destination(app, label)?;
+        windows::show_shelf(app, &id, false)?;
     }
     Ok(())
 }
 
-pub fn deposited(app: &AppHandle, label: &str, released_here: bool) -> Result<()> {
-    if !app.state::<Store>().settings()?.dock_on_edge {
-        return Ok(());
-    }
+pub fn deposited(app: &AppHandle, label: &str) -> Result<()> {
     let dock = app.state::<Dock>();
     let mut state = presence(&dock)?;
-    if state.shelf.as_deref() != Some(label) {
-        return Ok(());
-    }
-    if released_here {
-        state.shelf_inside = false;
-    }
-    state.revision = state.revision.wrapping_add(1);
-    if let Some(ticket) = state.idle_ticket() {
-        schedule(app, ticket);
+    if state.shelf.as_deref() == Some(label) {
+        state.armed = true;
     }
     Ok(())
 }
 
-fn schedule(app: &AppHandle, ticket: u64) {
+// Some webviews omit the final pointer-leave event when a native drag ends or
+// the pointer moves directly to another app. Sample only while a shelf is visible.
+fn watch(app: &AppHandle, token: u64) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(640)).await;
+        tokio::time::sleep(SAMPLE_INTERVAL).await;
         let main = handle.clone();
-        let _ = handle.run_on_main_thread(move || windows::report(hide_if_idle(&main, ticket)));
+        let _ = handle.run_on_main_thread(move || match tick(&main, token) {
+            Ok(true) => watch(&main, token),
+            other => windows::report(other),
+        });
     });
 }
 
-fn hide_if_idle(app: &AppHandle, ticket: u64) -> Result<()> {
+fn tick(app: &AppHandle, token: u64) -> Result<bool> {
     let dock = app.state::<Dock>();
     let label = {
-        let mut state = presence(&dock)?;
-        if state.idle_ticket() != Some(ticket) {
-            return Ok(());
+        let state = presence(&dock)?;
+        if state.watching != token {
+            return Ok(false);
         }
-        state
-            .shelf
-            .take()
-            .context("Docked shelf no longer exists.")?
+        state.shelf.clone()
     };
-    if let Some(window) = app.get_webview_window(&label) {
+    let Some(window) = label.and_then(|label| app.get_webview_window(&label)) else {
+        return Ok(false);
+    };
+    if !window.is_visible()? {
+        reset(app)?;
+        return Ok(false);
+    }
+    let over_shelf = platform::pointer_over(&window);
+    let over_tab = app
+        .get_webview_window("drop-target")
+        .and_then(|tab| platform::pointer_over(&tab));
+    let hide = {
+        let mut state = presence(&dock)?;
+        if state.watching != token {
+            return Ok(false);
+        }
+        let inside =
+            over_shelf.unwrap_or(state.shelf_inside) || over_tab.unwrap_or(state.edge_inside);
+        let hide = state.sample(inside, Instant::now());
+        if hide {
+            state.edge_inside = false;
+            state.shelf_inside = false;
+            state.shelf = None;
+        }
+        hide
+    };
+    if hide {
         window.hide()?;
     }
-    Ok(())
+    Ok(!hide)
 }
 
 #[cfg(test)]
@@ -151,23 +177,27 @@ mod tests {
     fn crossing_the_gap_cancels_a_pending_hide() {
         let mut dock = Presence::default();
         dock.activate("shelf-a");
-        assert_eq!(dock.update("drop-target", true), None);
-        let stale = dock.update("drop-target", false).unwrap();
-        assert_eq!(dock.update("shelf-a", true), None);
-        assert_eq!(dock.idle_ticket(), None);
-        let current = dock.update("shelf-a", false).unwrap();
-        assert_ne!(current, stale);
-        assert_eq!(dock.idle_ticket(), Some(current));
+        let start = Instant::now();
+        assert!(!dock.sample(true, start));
+        assert!(!dock.sample(false, start + Duration::from_millis(200)));
+        assert!(!dock.sample(true, start + Duration::from_millis(400)));
+        assert!(!dock.sample(false, start + Duration::from_millis(600)));
+        assert!(!dock.sample(false, start + Duration::from_millis(1100)));
+        assert!(dock.sample(false, start + Duration::from_millis(1200)));
     }
 
     #[test]
-    fn an_old_shelf_cannot_hide_the_current_one() {
+    fn a_shortcut_can_open_the_shelf_without_the_pointer() {
         let mut dock = Presence::default();
         dock.activate("shelf-a");
-        dock.update("shelf-a", true);
+        let start = Instant::now();
+        assert!(!dock.sample(false, start));
+        assert!(!dock.sample(false, start + Duration::from_secs(5)));
+        dock.armed = true;
+        assert!(!dock.sample(false, start + Duration::from_secs(6)));
+        assert!(dock.sample(false, start + Duration::from_secs(7)));
+        let previous_token = dock.watching;
         assert_eq!(dock.activate("shelf-b").as_deref(), Some("shelf-a"));
-        let revision = dock.revision;
-        assert_eq!(dock.update("shelf-a", false), None);
-        assert_eq!(dock.revision, revision);
+        assert_ne!(dock.watching, previous_token);
     }
 }

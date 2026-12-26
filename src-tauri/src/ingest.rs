@@ -102,12 +102,12 @@ pub fn accept(app: AppHandle, label: String, payload: DropPayload) {
                 app.run_on_main_thread(move || {
                     crate::windows::report(
                         crate::windows::show_shelf(&main, &shelf, false).and_then(|()| {
-                            crate::dock::deposited(&main, &format!("shelf-{shelf}"), false)
+                            crate::dock::deposited(&main, &format!("shelf-{shelf}"))
                         }),
                     )
                 })?;
             } else {
-                crate::dock::deposited(&app, &label, true)?;
+                crate::dock::deposited(&app, &label)?;
             }
             Ok(count)
         })();

@@ -261,7 +261,7 @@ pub async fn paste(app: AppHandle, window: WebviewWindow) -> Ipc<usize> {
             .state::<ClipboardState>()
             .with_clipboard(|clipboard| ingest::clipboard_import(&store, &shelf, clipboard))?;
         changed(&app, &shelf)?;
-        crate::dock::deposited(&app, &label, false)?;
+        crate::dock::deposited(&app, &label)?;
         Ok(count)
     })
     .await

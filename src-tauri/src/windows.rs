@@ -343,6 +343,8 @@ pub fn drop_target(app: &AppHandle, settings: &Settings) -> Result<()> {
         let builder = builder.disable_drag_drop_handler();
         let window = builder.build()?;
         connect(&window, None)?;
+        #[cfg(target_os = "macos")]
+        platform::edge_tracking::install(&window)?;
         window
     };
     if settings.dock_on_edge {
