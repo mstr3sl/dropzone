@@ -7,7 +7,7 @@ url='https://github.com/mstr3sl/dropzone'
 license=('LicenseRef-Proprietary')
 depends=('gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'xdg-utils' 'xdotool')
 makedepends=('git' 'nodejs' 'npm' 'rust' 'pkgconf')
-options=('!debug')
+options=('!debug' '!lto')
 source=('dropzone::git+https://github.com/mstr3sl/dropzone.git#tag=v0.1.0')
 sha256sums=('SKIP')
 
