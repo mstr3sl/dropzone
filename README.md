@@ -14,7 +14,7 @@ Builds are available from successful [GitHub Actions runs](https://github.com/ms
 | Linux x64 | `.AppImage` | Make the file executable and launch it. A compatible FUSE runtime may be needed. |
 | Arch Linux x86_64 | `.pkg.tar.zst` | Run `sudo pacman -U ./dropzone-desktop-0.1.0-1-x86_64.pkg.tar.zst` using the downloaded filename. |
 
-Development builds do not carry Developer ID notarization or a Windows signing certificate. Distribution signing requires the repository owner's Apple and Windows signing credentials. The macOS application uses standard desktop permissions. Access to a protected folder can prompt for permission through macOS.
+macOS builds use ad-hoc signing. Developer ID notarization and Windows distribution signing require the repository owner's platform credentials. The macOS application uses standard desktop permissions. Access to a protected folder can prompt for permission through macOS.
 
 ## Use Dropzone
 
