@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Menu, MenuItem, PredefinedMenuItem } from '@tauri-apps/api/menu'
-import { AnimatePresence, MotionConfig, motion } from 'motion/react'
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react'
 import {
   ArrowDownToLine, ArrowUpRight, Check, ChevronDown, ChevronUp, Clipboard, Ellipsis,
   ExternalLink, Eye, File, FileText, Folder, GripHorizontal, Image, Link2, Plus, Settings2,
@@ -67,7 +67,8 @@ export function ShelfWindow({ id }: { id: string }) {
   const [items, setItems] = useState<Item[]>([])
   const [selected, setSelected] = useState<string[]>([])
   const [hover, setHover] = useState(false)
-  const [reveal, setReveal] = useState(0)
+  const [revealed, setRevealed] = useState(true)
+  const reduceMotion = useReducedMotion()
   const [collapsed, setCollapsed] = useState(false)
   const [preview, setPreview] = useState<Item | null>(null)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
@@ -102,7 +103,8 @@ export function ShelfWindow({ id }: { id: string }) {
   useEvent('refresh-shelf', refresh)
   useEvent('preferences-changed', refresh)
   useEvent<boolean>('native-hover', setHover)
-  useEvent('dock-revealed', () => setReveal(value => value + 1))
+  useEvent('dock-revealed', () => setRevealed(true))
+  useEvent('dock-retracting', () => setRevealed(false))
   useEvent<string>('app-error', report)
   useEvent<number>('drop-feedback', count => { setCollapsed(false); flash(count === 0 ? 'Already on this shelf' : count === 1 ? 'Item added' : `${count} items added`) })
 
@@ -180,8 +182,31 @@ export function ShelfWindow({ id }: { id: string }) {
     if (settings.dockOnEdge) run('dock_hover', { inside })
   }
   const dragRegion = settings.dockOnEdge ? undefined : true
+  const animateDock = settings.dockOnEdge && settings.animate && !reduceMotion
+  const dockOnLeft = settings.position === 'left'
+  const tabCenter = Math.min(height / 2, 67)
+  const top = (tabCenter - 14) / height * 100
+  const bottom = (height - tabCenter - 14) / height * 100
+  const closed = {
+    clipPath: `inset(${top}% ${dockOnLeft ? 94 : 0}% ${bottom}% ${dockOnLeft ? 0 : 94}% round 17px)`,
+    x: dockOnLeft ? -7 : 7,
+    opacity: 0,
+  }
+  const open = { clipPath: 'inset(0% 0% 0% 0% round 17px)', x: 0, opacity: 1 }
+  const visible = !settings.dockOnEdge || revealed
+
+  // Wait for the saved dock side before drawing the first animation frame.
+  if (!bootstrap && !notice) return null
+
   return <MotionConfig reducedMotion={settings.animate ? 'user' : 'always'} transition={springs}>
-    <main className={`shelf flex flex-col ${hover ? 'is-hovered' : ''}`}
+    <motion.main className={`shelf flex flex-col ${hover ? 'is-hovered' : ''}`}
+      initial={animateDock ? closed : false}
+      animate={animateDock ? (visible ? open : closed) : { clipPath: 'none', x: 0, opacity: Number(visible) }}
+      transition={animateDock
+        ? visible
+          ? { clipPath: { duration: .34, ease: [.16, 1, .3, 1] }, x: springs, opacity: { duration: .15 } }
+          : { duration: .205, ease: [.45, 0, .75, .3] }
+        : { duration: 0 }}
       onPointerEnter={() => dockPresence(true)}
       onPointerLeave={() => dockPresence(false)}
       onDragEnter={event => {
@@ -204,8 +229,6 @@ export function ShelfWindow({ id }: { id: string }) {
         gesture.current = null
         run('begin_drag', { ids: start.ids })
       }}>
-      {settings.dockOnEdge && settings.animate && <div
-        key={reveal} className={`dock-reveal ${settings.position === 'left' ? 'from-left' : 'from-right'}`} aria-hidden="true" />}
       <header className="shelf-header" data-tauri-drag-region={dragRegion}>
         <Mark />
         <div className="header-title" data-tauri-drag-region={dragRegion}><strong data-tauri-drag-region={dragRegion}>{title}</strong></div>
@@ -273,13 +296,14 @@ export function ShelfWindow({ id }: { id: string }) {
         initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
         {!notice.error && <Check size={14} />}{notice.text}
       </motion.div>}</AnimatePresence>
-    </main>
+    </motion.main>
   </MotionConfig>
 }
 
 export function TargetWindow() {
   const [settings, setSettings] = useState(defaults)
   const [hover, setHover] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [status, setStatus] = useState('')
   const timer = useRef<number>(0)
   const dragDepth = useRef(0)
@@ -295,6 +319,7 @@ export function TargetWindow() {
   useAppearance(settings)
   useEvent<typeof defaults>('preferences-changed', setSettings)
   useEvent<boolean>('native-hover', setHover)
+  useEvent<boolean>('dock-expanded', setExpanded)
   useEvent<number>('drop-feedback', count => flash(count ? `${count} added` : 'Already on shelf'))
   useEvent<string>('app-error', flash)
   const presence = (inside: boolean) => {
@@ -303,6 +328,8 @@ export function TargetWindow() {
   const side = settings.position === 'left' ? 'left' : 'right'
   const label = settings.dockOnEdge ? 'Reveal shelf' : 'Open shelf'
   return <button className={`edge-target ${settings.dockOnEdge ? `dock-tab dock-tab-${side}` : ''} ${hover ? 'edge-hover' : ''}`}
+    data-expanded={expanded} data-animate={settings.animate}
+    aria-expanded={settings.dockOnEdge ? expanded : undefined}
     title={status || (settings.dockOnEdge ? 'Hover or drop items to reveal your shelf' : 'Drop items or click to open your shelf')}
     aria-label={status || label}
     onClick={() => { void call('show_active').catch(error => flash(describe(error))) }}

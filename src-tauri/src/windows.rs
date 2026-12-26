@@ -260,7 +260,10 @@ pub fn show_shelf(app: &AppHandle, id: &str, focus: bool) -> Result<()> {
         if !settings.dock_on_edge {
             place(&window, &settings, shelf.position, false)?;
         }
-        if let Err(error) = platform::glass(&window, settings.transparency) {
+        if let Err(error) = platform::glass(
+            &window,
+            settings.transparency && !(settings.dock_on_edge && settings.animate),
+        ) {
             eprintln!("Dropzone glass: {error}");
         }
         connect(&window, Some(shelf))?;
@@ -273,7 +276,7 @@ pub fn show_shelf(app: &AppHandle, id: &str, focus: bool) -> Result<()> {
     }
     window.show()?;
     if settings.dock_on_edge {
-        crate::dock::opened(app, &label, was_visible)?;
+        crate::dock::opened(app, &label, was_visible, settings.animate)?;
     }
     if focus {
         window.set_focus()?;
@@ -366,7 +369,10 @@ pub fn apply(app: &AppHandle, settings: &Settings) -> Result<()> {
                 .height;
             window.set_size(LogicalSize::new(f64::from(settings.width), height))?;
             window.set_always_on_top(settings.always_on_top || settings.dock_on_edge)?;
-            let _ = platform::glass(&window, settings.transparency);
+            let _ = platform::glass(
+                &window,
+                settings.transparency && !(settings.dock_on_edge && settings.animate),
+            );
             if settings.dock_on_edge {
                 window.hide()?;
             } else if settings.hide_empty {

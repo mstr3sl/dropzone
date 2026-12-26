@@ -10,9 +10,9 @@ Builds are available from successful [GitHub Actions runs](https://github.com/ms
 | --- | --- | --- |
 | macOS | `.dmg` for Apple silicon or Intel | Open the disk image and move Dropzone to Applications. |
 | Windows x64 | NSIS `*-setup.exe` | Run the installer. A current Microsoft Edge WebView2 Runtime is required. |
-| Ubuntu 24.04 x64 | `.deb` | Run `sudo apt install ./Dropzone_0.1.0_amd64.deb` using the downloaded filename. |
+| Ubuntu 24.04 x64 | `.deb` | Run `sudo apt install ./Dropzone_0.1.1_amd64.deb` using the downloaded filename. |
 | Linux x64 | `.AppImage` | Make the file executable and launch it. A compatible FUSE runtime may be needed. |
-| Arch Linux x86_64 | `.pkg.tar.zst` | Run `sudo pacman -U ./dropzone-desktop-0.1.0-1-x86_64.pkg.tar.zst` using the downloaded filename. |
+| Arch Linux x86_64 | `.pkg.tar.zst` | Run `sudo pacman -U ./dropzone-desktop-0.1.1-1-x86_64.pkg.tar.zst` using the downloaded filename. |
 
 macOS builds use ad-hoc signing. Developer ID notarization and Windows distribution signing require the repository owner's platform credentials. The macOS application uses standard desktop permissions. Access to a protected folder can prompt for permission through macOS.
 

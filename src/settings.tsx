@@ -92,7 +92,7 @@ export function SettingsWindow() {
     <nav className="settings-nav" aria-label="Settings categories">
       <div className="settings-brand"><Mark size={33} /><strong>Dropzone</strong></div>
       {tabs.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={id === tab ? 'page' : undefined} onClick={() => setTab(id)}><Icon size={17} /> {label}</button>)}
-      <span className="settings-version">Version 0.1.0</span>
+      <span className="settings-version">Version 0.1.1</span>
     </nav>
     <div className="settings-main">
       <div className="settings-content">

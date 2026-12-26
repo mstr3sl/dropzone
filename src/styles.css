@@ -162,11 +162,13 @@ button:disabled { opacity: .45; cursor: default; }
 .dock-tab-left { border-radius: 0 12px 12px 0; border-left: 0; }
 .dock-tab-right { border-radius: 12px 0 0 12px; border-right: 0; }
 .dock-tab:hover, .dock-tab.edge-hover { background: var(--mark-bg); color: var(--mark-ink); }
-.dock-reveal { position: absolute; inset: 0; z-index: 5; pointer-events: none; background: var(--paper); animation: dock-in .24s cubic-bezier(.2,.7,.25,1) both; }
-.dock-reveal.from-left { --dock-motion: -10px; }
-.dock-reveal.from-right { --dock-motion: 10px; }
-@keyframes dock-in {
-  from { opacity: .58; transform: translateX(var(--dock-motion)); }
-  to { opacity: 0; transform: translateX(0); }
+
+.dock-tab[data-expanded="true"] { background: var(--mark-bg); color: var(--mark-ink); }
+.dock-tab-left { --tab-lean: 2px; }
+.dock-tab-right { --tab-lean: -2px; }
+.dock-tab svg { pointer-events: none; }
+.dock-tab[data-expanded="true"] svg, .dock-tab.edge-hover svg { transform: translateX(var(--tab-lean)); }
+@media (prefers-reduced-motion: no-preference) {
+  .dock-tab[data-animate="true"] { transition: background-color .19s ease, color .19s ease; }
+  .dock-tab[data-animate="true"] svg { transition: transform .24s cubic-bezier(.2,.85,.3,1.25); }
 }
-@media (prefers-reduced-motion: reduce) { .dock-reveal { animation: none; opacity: 0; } }
